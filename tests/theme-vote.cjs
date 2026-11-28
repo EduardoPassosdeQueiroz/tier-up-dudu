@@ -83,8 +83,28 @@ const net=require('node:net');
   await host.waitForFunction(()=>myState.phase==='answering'&&!awaitingState&&myState.myAnswer==='Resposta ainda incomple');
   assert.equal(await host.locator('#answerText').inputValue(),'Resposta ainda incomple');
   assert.equal(await second.evaluate(()=>myState.myAnswer),'');
+  for(const [index,page] of pages.entries()){
+   if(index)await page.locator('#answerText').fill(`Resposta ${index}`);
+   await page.locator('#btnAnswer').click();
+  }
+  for(let answer=0;answer<3;answer++){
+   for(const page of pages)await page.waitForFunction(()=>myState.phase==='discussing');
+   let judge;
+   for(const page of pages)if(await page.evaluate(()=>myState.iAmJudge))judge=page;
+   const started=Date.now();
+   await judge.locator('.tier-btn.b').click();
+   if(answer===2){
+    for(const page of pages)await page.waitForFunction(()=>myState.phase==='review');
+    assert.ok(Date.now()-started<8000,'Exhausted power phase waited for the timer');
+   }else{
+    for(const page of pages)await page.waitForFunction(()=>myState.phase==='power');
+    for(const page of pages)if(await page.evaluate(()=>!myState.iAmTarget&&!myState.myUsedPower&&!myState.myPowerChosen))await page.getByRole('button',{name:'↑ Subir 1 tier',exact:true}).click();
+    for(const page of pages)await page.waitForFunction(()=>myState.phase==='changes');
+    for(const page of pages)if(await page.evaluate(()=>myState.host))await page.getByRole('button',{name:'Continuar',exact:true}).click();
+   }
+  }
   assert.deepEqual(errors,[]);
-  console.log('PASS: three real browser players; working clicks and mobile taps; selection before confirmation; private votes; edit and reload; updated winner; partial answer saved privately on server and restored after reload; mobile layout.');
+  console.log('PASS: three real browser players; voting, edit, reload and private drafts; real powers consumed across responses; exhausted power phase skips immediately into round review; mobile layout.');
  }finally{
   for(const page of pages){try{await page.evaluate(()=>send('leave'));}catch{}}
   await browser.close();

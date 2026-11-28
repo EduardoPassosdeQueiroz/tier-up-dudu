@@ -7,7 +7,7 @@ const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 
 (async()=>{
- const baselineHTML=execFileSync('git',['show','4bfe1e4:static/index.html']);
+ const baselineHTML=execFileSync('git',['show','c39995c:static/index.html']);
  const server=http.createServer((request,response)=>{if(request.url==='/static/board.png'){response.writeHead(404);response.end();return;}response.setHeader('Content-Type','text/html; charset=utf-8');response.end(request.url==='/baseline'?baselineHTML:fs.readFileSync('static/index.html'));});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
@@ -29,8 +29,16 @@ const {execFileSync}=require('node:child_process');
   await baselinePage.goto(`http://127.0.0.1:${server.address().port}/baseline`);
   await baselinePage.evaluate(state=>renderState(state),review);
   const originalGeometry=await baselinePage.locator('.review-row').evaluateAll(rows=>rows.map(row=>[row,...row.children].map(element=>{const box=element.getBoundingClientRect();return{x:box.x,y:box.y,width:box.width,height:box.height,fontSize:getComputedStyle(element).fontSize};})));
+  await baselinePage.setViewportSize({width:390,height:844});
+  const originalMobileGeometry=await baselinePage.locator('.review-row').evaluateAll(rows=>rows.map(row=>[row,...row.children].map(element=>{const box=element.getBoundingClientRect();return{x:box.x,y:box.y,width:box.width,height:box.height,fontSize:getComputedStyle(element).fontSize};})));
   await baselinePage.close();
-  assert.deepEqual(geometry,originalGeometry,'Desktop card layout or font size changed');
+  for(let index=0;index<geometry.length;index++){
+   assert.equal(geometry[index][0].width,originalGeometry[index][0].width);
+   assert.equal(geometry[index][5].fontSize,originalGeometry[index][5].fontSize);
+   assert.ok(geometry[index][2].x<originalGeometry[index][2].x,'Desktop grades should move left');
+   assert.ok(geometry[index][3].x<originalGeometry[index][3].x);
+   assert.ok(geometry[index][2].x<geometry[index][3].x&&geometry[index][3].x<geometry[index][4].x&&geometry[index][4].x<geometry[index][5].x,'Desktop element order changed');
+  }
   assert.equal(await page.locator('.answer-points').first().evaluate(element=>getComputedStyle(element).color),'rgb(251, 140, 0)');
   assert.equal(await page.locator('.answer-like').first().evaluate(element=>getComputedStyle(element).borderColor),'rgb(251, 140, 0)');
   assert.equal(await page.locator('.score-box .num').evaluate(element=>getComputedStyle(element).color),'rgb(67, 160, 71)');
@@ -46,7 +54,26 @@ const {execFileSync}=require('node:child_process');
    }
   }
   await page.setViewportSize({width:390,height:844});
+  const mobileGeometry=await page.locator('.review-row').evaluateAll(rows=>rows.map(row=>[row,...row.children].map(element=>{const box=element.getBoundingClientRect();return{x:box.x,y:box.y,width:box.width,height:box.height,fontSize:getComputedStyle(element).fontSize};})));
+  assert.deepEqual(mobileGeometry,originalMobileGeometry,'Mobile cards changed');
   await page.screenshot({path:path.join(os.tmpdir(),'tier-du-review-after-mobile.png'),fullPage:true});
+  await page.setViewportSize({width:1100,height:1000});
+  await page.evaluate(state=>renderState({...state,phase:'instructions',readyCount:0,connectedCount:3,ready:false}),base);
+  assert.equal(await page.locator('.rules-card').count(),4);
+  const intro=await page.locator('.rules-intro').boundingBox(),grid=await page.locator('.rules-grid').boundingBox();
+  assert.equal(intro.width,grid.width);assert.equal(intro.x,grid.x);
+  const cards=await page.locator('.rules-card').evaluateAll(cards=>cards.map(card=>{const box=card.getBoundingClientRect(),note=card.querySelector('.rule-note').getBoundingClientRect();return{x:box.x,y:box.y,height:box.height,bottom:box.bottom,noteBottom:note.bottom};}));
+  assert.equal(cards[0].y,cards[1].y);assert.equal(cards[2].y,cards[3].y);
+  assert.equal(cards[0].bottom,cards[1].bottom);assert.equal(cards[2].bottom,cards[3].bottom);
+  assert.equal(cards[0].noteBottom,cards[1].noteBottom);assert.equal(cards[2].noteBottom,cards[3].noteBottom);
+  await page.screenshot({path:path.join(os.tmpdir(),'tier-du-instructions-blocks-desktop.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  const mobileCards=await page.locator('.rules-card').evaluateAll(cards=>cards.map(card=>{const box=card.getBoundingClientRect();return{x:box.x,y:box.y,width:box.width,bottom:box.bottom};}));
+  for(let index=1;index<mobileCards.length;index++){assert.equal(mobileCards[index].x,mobileCards[0].x);assert.ok(mobileCards[index].y>mobileCards[index-1].bottom);}
+  await page.screenshot({path:path.join(os.tmpdir(),'tier-du-instructions-blocks-mobile.png'),fullPage:true});
+  await page.getByRole('button',{name:'Prosseguir com o jogo',exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.sent.at(-1).type),'ready');
+  await page.evaluate(state=>renderState(state),review);
   await page.evaluate(state=>renderState({...state,review:{...state.review,score:0}}),review);
   assert.equal(await page.locator('.score-box .num').evaluate(element=>getComputedStyle(element).color),'rgb(253, 216, 53)');
   const voting={...base,phase:'themeVote',themeOptions:['Frutas','Bebidas','Insetos','Vilões','Melhores emojis'],myThemeVote:'',myThemeVoteDraft:''};
@@ -77,8 +104,13 @@ const {execFileSync}=require('node:child_process');
   await page.evaluate(({base,answers})=>renderState({...base,phase:'final',results:[{theme:'Bebidas',score:3,answers}]}),{base,answers});
   assert.equal(await page.locator('.answer-result button').count(),0);
   assert.equal(await page.locator('.answer-points').count(),3);
-  assert.ok(parseFloat(await page.locator('.final-total').evaluate(element=>getComputedStyle(element).fontSize))>64);
+  assert.equal(await page.locator('.final-total').evaluate(element=>getComputedStyle(element).fontSize),'88px');
   assert.match(await page.locator('.final-total').evaluate(element=>getComputedStyle(element).backgroundImage),/gradient/);
+  assert.equal(await page.locator('.final-total-frame').evaluate(element=>getComputedStyle(element).borderTopWidth),'1px');
+  assert.notEqual(await page.locator('.final-total-frame').evaluate(element=>getComputedStyle(element).backgroundColor),'rgba(0, 0, 0, 0)');
+  await page.setViewportSize({width:1100,height:1000});
+  assert.equal(await page.locator('.final-total').evaluate(element=>getComputedStyle(element).fontSize),'128px');
+  await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:path.join(os.tmpdir(),'tier-du-final-polished-mobile.png'),fullPage:true});
   await page.evaluate(({base,answers})=>renderState({...base,phase:'final',results:[{theme:'Bebidas',score:0,answers}]}),{base,answers});
   assert.equal(await page.locator('.final-total').evaluate(element=>getComputedStyle(element).color),'rgb(253, 216, 53)');
@@ -95,6 +127,6 @@ const {execFileSync}=require('node:child_process');
   await page.getByRole('button',{name:'Azul',exact:true}).click();
   await page.screenshot({path:path.join(os.tmpdir(),'tier-du-blue-theme-mobile.png'),fullPage:true});
   assert.deepEqual(errors,[]);
-  console.log('PASS: desktop review geometry and font sizes unchanged; mobile points organized; orange response scores/heart borders; zero group score yellow; cleaner voting/answering; draft sent while typing; correct power message priority; right-aligned edit; no final likes; larger gradient total; seven distinct color themes.');
+  console.log('PASS: desktop grade positions move left without changing element order or score font size; mobile card geometry unchanged; matching orange point frames; aligned instruction cards and footnotes; mobile stacking; framed final total with unchanged size; previous interface and draft checks.');
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exit(1);});

@@ -305,6 +305,15 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				broadcastView(room)
 			}
 			return
+		case "answerDraft":
+			var draft struct {
+				Text string `json:"text"`
+				Round int `json:"round"`
+				Revision int `json:"revision"`
+			}
+			if room != nil && json.Unmarshal(msg.Data, &draft) == nil {
+				room.SaveAnswerDraft(playerID, draft.Text, draft.Round, draft.Revision)
+			}
 		case "answer":
 			if room == nil {
 				continue

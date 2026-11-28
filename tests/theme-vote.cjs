@@ -77,8 +77,14 @@ const net=require('node:net');
   }
   await host.locator('#btnConfirmThemeVote').click();
   for(const page of pages){await page.waitForFunction(()=>myState.phase==='answering');assert.equal(await page.evaluate(()=>myState.currentTheme),options[1]);}
+  await host.locator('#answerText').fill('Resposta ainda incomple');
+  await host.evaluate(()=>send('ping'));
+  await host.reload();
+  await host.waitForFunction(()=>myState.phase==='answering'&&!awaitingState&&myState.myAnswer==='Resposta ainda incomple');
+  assert.equal(await host.locator('#answerText').inputValue(),'Resposta ainda incomple');
+  assert.equal(await second.evaluate(()=>myState.myAnswer),'');
   assert.deepEqual(errors,[]);
-  console.log('PASS: three real browser players; working clicks and mobile taps; selection before confirmation; private vote payloads and hidden counts; edit revokes confirmation; selection survives other votes and reload; reconfirmation chooses the updated winner; mobile layout.');
+  console.log('PASS: three real browser players; working clicks and mobile taps; selection before confirmation; private votes; edit and reload; updated winner; partial answer saved privately on server and restored after reload; mobile layout.');
  }finally{
   for(const page of pages){try{await page.evaluate(()=>send('leave'));}catch{}}
   await browser.close();

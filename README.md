@@ -26,6 +26,8 @@ Acesse `http://localhost:8080`.
 
 O navegador salva uma credencial privada de sessão, a última tela e o rascunho. Ao perder a conexão, mantém a tela aberta e tenta reconectar automaticamente. Ao voltar de outra aba, de um período em segundo plano ou após atualizar/reabrir a página, recupera o mesmo jogador, sem duplicar sua vaga. O rascunho é recuperado apenas na mesma rodada e no mesmo tema; trocar o tema limpa o texto.
 
+Durante a digitação, o rascunho também é enviado de forma privada ao servidor, identificado pela rodada e pela revisão. Quando os 120 segundos terminam, a última versão recebida é usada mesmo sem confirmação; somente um texto vazio vira “sem resposta”. Confirmar continua sendo necessário para encerrar a etapa antes do prazo.
+
 O servidor preserva jogadores desconectados no lobby e valida a credencial no retorno. Jogadores removidos pelo host não podem recuperar a sessão removida. Se outro jogador assumiu como host, ele mantém essa função quando o host anterior retorna.
 
 As salas continuam armazenadas na memória do processo. Reiniciar ou republicar o servidor encerra as salas existentes; persistência entre reinícios exige armazenamento durável no servidor. Os cronômetros da partida continuam correndo durante a ausência.

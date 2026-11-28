@@ -422,6 +422,17 @@ func (r *Room) StartRound(requesterID string) bool {
 	return true
 }
 
+func (r *Room) SaveAnswerDraft(playerID, text string, round, revision int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.Players[playerID]
+	if p == nil || !p.Connected || p.Answered || r.Phase != PhaseAnswering || r.Round != round || r.Revision != revision || !time.Now().Before(r.TimerEnd) || len([]rune(text)) > 100 {
+		return false
+	}
+	p.Answer = text
+	return true
+}
+
 func (r *Room) SubmitAnswer(playerID, text string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -473,10 +484,14 @@ func (r *Room) AdvanceExpired(now time.Time) bool {
 				continue
 			}
 			p.Answered = true
+			text := strings.TrimSpace(p.Answer)
+			if text == "" {
+				text = "(sem resposta)"
+			}
 			r.Answers = append(r.Answers, &AnswerEntry{
 				PlayerID:   p.ID,
 				PlayerName: p.Name,
-				Text:       "(sem resposta)",
+				Text:       text,
 				Original:   p.Assigned,
 			})
 		}

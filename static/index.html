@@ -383,7 +383,7 @@
 
 /* Refined party-game interface */
 :root { --text:#f8f7ff; --muted:#b8b9cc; }
-body { background:radial-gradient(ellipse at 12% 0%, #63308a66, transparent 38%), radial-gradient(ellipse at 90% 15%, #bc4c5960, transparent 32%), var(--bg); background-attachment:fixed; line-height:1.5; }
+body { background:radial-gradient(ellipse at 12% 0%, var(--theme-glow,#63308a66), transparent 58%), radial-gradient(ellipse at 90% 15%, var(--theme-glow-secondary,#bc4c5960), transparent 52%), var(--bg); background-attachment:fixed; line-height:1.5; }
 .screen { padding:clamp(20px,4vw,48px) 20px 64px; }
 #entry h1 { font-size:clamp(4rem,13vw,7.5rem); letter-spacing:-.075em; line-height:1; margin-bottom:20px; filter:drop-shadow(0 12px 30px #f3753740); }
 #entry::before { content:'O JOGO DAS OPINIÕES'; color:#ffd38b; font-size:.72rem; font-weight:900; letter-spacing:.24em; margin-bottom:14px; }
@@ -500,6 +500,23 @@ input:focus, textarea:focus, button:focus-visible { outline:3px solid #ffd381; o
 .review-row button { min-width:46px; }
 @media(max-width:600px) { .podium { grid-template-columns:minmax(0,1fr); gap:16px; padding:6px; } .podium-card.place-1 { grid-column:auto; width:100%; } .podium-card,.liked-card { min-height:86px; padding:12px 14px; } .rank-number { padding-right:14px; margin-right:14px; } #gameContent .ranking-section { margin-top:38px; } .review-row { grid-template-columns:repeat(3,minmax(0,1fr)); } .review-row > :first-child { grid-column:1/-1; } .review-row .grade { font-size:.72rem; } }
 
+  .answer-result .answer-like { border-color:var(--tier-a); }
+  .answer-points { color:var(--tier-a); }
+  .score-box .num.zero { color:var(--tier-b); }
+  .submitted-answer { display:flex; align-items:flex-start; gap:16px; }
+  .submitted-answer-text { flex:1; min-width:0; color:var(--muted); overflow-wrap:anywhere; white-space:pre-wrap; }
+  .submitted-answer .kick { flex:none; margin-left:auto; }
+  .final-heading .final-total { font-size:clamp(5.5rem,18vw,8rem); font-weight:900; line-height:1.1; margin:24px 0; background:linear-gradient(105deg,#fdd835 0%,#ffb347 14%,#fb8c00 35%,#fb8c00 72%,#e53935 100%); background-clip:text; -webkit-background-clip:text; color:transparent; filter:drop-shadow(0 6px 20px #fb8c0033); }
+  .final-heading .final-total.zero { background:none; color:var(--tier-b); }
+  @media(max-width:600px) {
+    .answer-result { grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; grid-template-areas:'details details score' 'original chosen like'; align-items:start; gap:16px 10px; }
+    .review-row.answer-result > .answer-details { grid-area:details; min-width:0; }
+    .answer-result .answer-grade-original { grid-area:original; }
+    .answer-result .answer-grade-chosen { grid-area:chosen; }
+    .answer-result .answer-like { grid-area:like; align-self:center; justify-self:end; }
+    .answer-result .answer-points { grid-area:score; justify-self:end; padding:6px 10px; border:1px solid #fb8c0066; border-radius:12px; background:#fb8c001a; text-align:center; font-weight:900; }
+    .answer-result .answer-points::after { content:'pontos'; display:block; font-size:.6rem; font-weight:600; line-height:1.4; }
+  }
 </style>
 </head>
 <body>
@@ -513,7 +530,7 @@ input:focus, textarea:focus, button:focus-visible { outline:3px solid #ffd381; o
     <section><p>Crie uma nova partida com os amigos</p><button class="btn btn-primary" id="btnCreate">Criar sala</button></section>
     <section><p>Entre em uma sala existente</p><input id="inputCode" aria-label="Código da sala" placeholder="Código" maxlength="4" style="text-transform:uppercase"><button class="btn btn-primary" id="btnJoin">Entrar</button></section>
   </div>
-  <p>Escolha a cor do jogo</p><div class="palette" id="palette"></div>
+  <p id="paletteLabel" aria-live="polite">Escolha a cor do jogo</p><div class="palette" id="palette"></div>
 </div>
 
 <!-- TELA 2: LOBBY -->
@@ -539,6 +556,7 @@ const TIERS=['S','A','B','C','E','F'];
 const LABELS={S:'Lendários',A:'Excelentes',B:'Bons',C:'Mais ou menos',E:'Ruim',F:'Desastrosos'};
 const NOTES={S:'10',A:'9 e 8',B:'7 e 6,5',C:'6,5 e 5',E:'4, 3 e 2',F:'1 e 0'};
 let ws, myState={}, timerInterval, draftKey='', draft='';
+let lastDraftSent='';
 let themeVoteDraftKey='', themeVoteDraft='';
 const SESSION_KEY='tier-du-session-v1';
 let session=null, reconnectTimer, reconnectAttempt=0, heartbeatInterval, lastMessageAt=0, awaitingState=false;
@@ -578,6 +596,7 @@ function scheduleReconnect() {
 function connect(name,code,token='') {
  if(ws && [WebSocket.OPEN,WebSocket.CONNECTING].includes(ws.readyState)) return;
  const socket=new WebSocket(WS_URL); ws=socket; awaitingState=true;
+ lastDraftSent='';
  if(token) connectionStatus('Reconectando à sala… Sua vaga e seu rascunho estão guardados.');
  socket.onopen=()=>send('join',{name,code,token});
  socket.onmessage=ev=>{
@@ -604,6 +623,7 @@ function connect(name,code,token='') {
   }
   awaitingState=false; reconnectAttempt=0; clearTimeout(reconnectTimer); reconnectTimer=null;
   renderState(d);
+  if(d.phase==='answering' && !d.iAnswered) sendAnswerDraft();
   connectionStatus();
   clearInterval(heartbeatInterval);
   heartbeatInterval=setInterval(()=>{
@@ -623,9 +643,9 @@ document.getElementById('btnCreate').onclick=()=>{const n=document.getElementByI
 document.getElementById('btnJoin').onclick=()=>{const n=document.getElementById('inputName').value.trim(),c=document.getElementById('inputCode').value.trim().toUpperCase(); if(n&&c) connect(n,c); else alert('Digite seu nome e o código da sala');};
 document.getElementById('btnStart').onclick=()=>send('start');
 document.getElementById('copyLink').onclick=async()=>{try {await navigator.clipboard.writeText(`${location.origin}/?code=${myState.code}`); alert('Link copiado!');} catch {alert(`Código da sala: ${myState.code}`);} };
-const palettes={Preto:['#0f1117','#1a1d28'],Vermelho:['#260f14','#401b24'],Amarelo:['#292308','#413916'],Azul:['#0c192e','#162b46'],Roxo:['#21112e','#352042'],Rosa:['#2e1125','#452039'],Verde:['#0d2419','#1b382b'],Laranja:['#2d190c','#442b1a']};
-const swatches=['#111111','#e53935','#fdd835','#1e88e5','#8e44ad','#ec4899','#43a047','#fb8c00'];
-function setPalette(name) {if(!palettes[name]) name='Preto'; const [bg,card]=palettes[name]; document.documentElement.style.setProperty('--bg',bg); document.documentElement.style.setProperty('--card',card); document.querySelectorAll('.swatch').forEach(b=>b.setAttribute('aria-pressed',String(b.title===name))); try {localStorage.setItem('tier-du-color',name);} catch {} }
+const palettes={Preto:['#0f1117','#1a1d28','#63308a66','#bc4c5960'],Vermelho:['#280c15','#421522','#e539357a','#ff6b3552'],Amarelo:['#272006','#3c3210','#fdd83580','#fb8c0052'],Azul:['#071c38','#102e52','#1e88e5a6','#385af66e'],Roxo:['#210c3e','#38165a','#963dff99','#5e43dd77'],Rosa:['#320d29','#501b41','#ec48999c','#f36baf66'],Verde:['#082c20','#124333','#43a04799','#11bb9966']};
+const swatches=['#111111','#e53935','#fdd835','#1e88e5','#8e44ad','#ec4899','#43a047'];
+function setPalette(name) {if(!palettes[name]) name='Preto'; const [bg,card,glow,secondary]=palettes[name]; const style=document.documentElement.style;style.setProperty('--bg',bg);style.setProperty('--card',card);style.setProperty('--theme-glow',glow);style.setProperty('--theme-glow-secondary',secondary);document.getElementById('paletteLabel').textContent=`Cor do jogo: ${name}`;document.querySelectorAll('.swatch').forEach(b=>b.setAttribute('aria-pressed',String(b.title===name))); try {localStorage.setItem('tier-du-color',name);} catch {} }
 document.getElementById('palette').innerHTML=Object.keys(palettes).map((n,i)=>`<button class="swatch" title="${n}" aria-label="${n}" style="background:${swatches[i]}" onclick="setPalette('${n}')"></button>`).join('');
 let saved='Preto'; try {saved=localStorage.getItem('tier-du-color')||saved;} catch {} setPalette(saved);
 function renderState(d) {
@@ -638,8 +658,6 @@ function renderState(d) {
  saveSession();
  renderLobby(d.players||[],d.canStart);
  if(d.phase==='lobby') {showScreen('lobby'); return;}
- if(d.phase==='answering' && myState._themeRevision!==undefined && myState._themeRound===d.round && myState._themeRevision!==d.revision) alert('O tema mudou!');
- myState._themeRevision=d.revision; myState._themeRound=d.round;
  showScreen('game');
 ({instructions:renderInstructions,themeVote:renderThemeVote,answering:renderAnswering,discussing:renderDiscussing,power:renderPower,changes:renderChanges,review:renderReview,final:renderFinal}[d.phase]||(()=>{}))(d);
  if(!['instructions','review'].includes(d.phase)) document.getElementById('gameContent').insertAdjacentHTML('afterbegin',`<button class="kick" onclick="leaveGame()">Sair da partida</button>`);
@@ -700,12 +718,6 @@ function renderThemeVote(d) {
             `).join('')}
         </div>
 
-        <div class="discussing-notice">
-            ${voted
-                ? 'Seu voto foi confirmado. Aguardando os outros jogadores.'
-                : themeVoteDraft ? 'Tema selecionado. Confirme seu voto para continuar.' : 'Escolha um dos cinco temas para continuar.'}
-        </div>
-
         ${voted
             ? '<button class="btn btn-secondary" id="btnEditThemeVote" type="button">Editar voto</button>'
             : `<button class="btn btn-primary" id="btnConfirmThemeVote" type="button" ${themeVoteDraft ? '' : 'disabled'}>Confirmar voto</button>`}
@@ -728,17 +740,24 @@ function renderThemeVote(d) {
 }
 function renderAnswering(d) {
  const key=`${d.code}:${d.round}:${d.revision}`;
- if(key!==draftKey) {draftKey=key; draft='';saveSession();}
+ if(key!==draftKey) {draftKey=key; draft=d.myAnswer||'';saveSession();}
  document.getElementById('gameContent').innerHTML=`${heading(d)}
 
  <div class="board-image"><img hidden src="/static/board.png" alt="Tabuleiro Tier Du" onload="this.hidden=false;this.nextElementSibling.hidden=true" onerror="this.remove()"><div class="board-fallback">${TIERS.map(t=>`<div class="tier-row ${t.toLowerCase()}"><div class="tier-label ${t.toLowerCase()}">${t}</div><div>${LABELS[t]} (${NOTES[t]})</div></div>`).join('')}</div><div class="board-theme">Tema da vez: ${esc(d.currentTheme)}</div></div>
  <div style="text-align:center"> Sua letra secreta: <div class="secret-tier" style="--secret-color:var(--tier-${d.myTier.toLowerCase()})" onpointerdown=" this.setPointerCapture(event.pointerId); this.classList.add('revealed'); this.textContent='${d.myTier}'; " onpointerup=" this.classList.remove('revealed'); this.textContent='?'; " onpointercancel=" this.classList.remove('revealed'); this.textContent='?'; " onlostpointercapture=" this.classList.remove('revealed'); this.textContent='?'; " oncontextmenu="return false" role="button" tabindex="0" aria-label="Pressione e segure para revelar sua nota secreta" >?</div> <div>Pressione e segure para revelar sua nota secreta.</div> </div>
- <div class="people">Autor: <strong>${esc(myState.name)}</strong><br>Líder da sua resposta: <strong>${esc(d.myLeaderName)}</strong></div>
  <div class="timer" id="timer"></div>
- ${d.iAnswered?`<div class="help">Resposta confirmada: ${esc(d.myAnswer)} <button class="kick" aria-label="Editar resposta" onclick="send('editAnswer')">✏️</button></div>`:'<textarea id="answerText" aria-label="Sua resposta" placeholder="Escreva sua resposta..." maxlength="100"></textarea><button class="btn btn-primary" id="btnAnswer">Confirmar resposta</button>'}`;
+ ${d.iAnswered?`<div class="help submitted-answer"><span class="submitted-answer-text">${esc(d.myAnswer)}</span><button class="kick" aria-label="Editar resposta" onclick="send('editAnswer')">✏️</button></div>`:'<textarea id="answerText" aria-label="Sua resposta" placeholder="Escreva sua resposta..." maxlength="100"></textarea><button class="btn btn-primary" id="btnAnswer">Confirmar resposta</button>'}`;
  if(d.iAnswered) draft=d.myAnswer||draft;
- if(!d.iAnswered) {const input=document.getElementById('answerText'); input.value=draft; input.oninput=()=>{draft=input.value;saveSession();}; document.getElementById('btnAnswer').onclick=()=>{const text=input.value.trim(); if(text) send('answer',{text}); else alert('Escreva uma resposta');};}
+ if(!d.iAnswered) {const input=document.getElementById('answerText'); input.value=draft; input.oninput=()=>{draft=input.value;saveSession();sendAnswerDraft();}; document.getElementById('btnAnswer').onclick=()=>{const text=input.value.trim(); if(text) send('answer',{text}); else alert('Escreva uma resposta');};}
  startTimer(d.timerEnd);
+}
+function sendAnswerDraft() {
+ if(myState.phase!=='answering' || myState.iAnswered || ws?.readyState!==WebSocket.OPEN || awaitingState) return;
+ const text=document.getElementById('answerText')?.value??draft;
+ const signature=JSON.stringify([myState.code,myState.round,myState.revision,text]);
+ if(signature===lastDraftSent) return;
+ send('answerDraft',{text,round:myState.round,revision:myState.revision});
+ lastDraftSent=signature;
 }
 function renderDiscussing(d) {
  const role=d.iAmTarget?'Sua resposta está sendo discutida. Ouça a conversa e não revele sua letra original.':d.iAmJudge?'Você é o líder desta resposta. Ouça todos e selecione abaixo a nota que o grupo fechou em consenso.':'Discuta com o grupo em qual ranking esta resposta se encaixa. O líder registrará a decisão de vocês.';
@@ -751,8 +770,8 @@ function renderPower(d) {
 
   <div class="discussing-notice">${d.iAmTarget ? 'Você é o autor e não pode usar poder nesta resposta.' : d.myPowerChosen ? 'Decisão registrada. Aguarde os demais.' : d.myUsedPower ? 'Esperando resposta dos outros jogadores' : 'Escolha seu poder ou passe a vez.'}</div>
   <div class="timer" id="timer"></div>
-  ${d.myUsedPower
-    ? `<p class="power-waiting">Poder já utilizado. Aguardando os demais jogadores…</p>`
+  ${d.iAmTarget || d.myUsedPower
+    ? `<p class="power-waiting">${d.iAmTarget?'Sua resposta: você não pode usar o poder neste momento.':'Você já utilizou seu poder. Aguardando os demais jogadores…'}</p>`
     : `<div class="power-options">
         <button class="power-btn up" ${disabled ? 'disabled' : ''} onclick="send('power',{choice:1})">↑ Subir 1 tier</button>
         <button class="power-btn" ${d.iAmTarget || d.myPowerChosen ? 'disabled' : ''} onclick="send('power',{choice:0})">Não fazer nada</button>
@@ -768,8 +787,8 @@ function renderChanges(d) {
  document.getElementById('gameContent').innerHTML=`${heading(d)}<h2>O que os poderes mudaram</h2>${people(d)}<div class="answer-card">${esc(d.discussingText)}</div><div class="help">${d.changes.map(c=>`<p><strong>${esc(c.playerName)}</strong>: ${c.choice===1?'↑ pediu para subir 1 tier':'↓ pediu para descer 1 tier'}</p>`).join('')}</div><div class="review-row"><div>Resultado dos poderes${change.before===change.after?'<p>A nota permaneceu igual: poderes opostos se anulam e os limites são S e F.</p>':''}</div><div class="grade">Antes${badge(change.before)}</div><div class="grade">Depois${badge(change.after)}</div></div><div class="timer" id="timer"></div>${d.host?'<button class="btn btn-primary" onclick="send(\'continue\')">Continuar</button>':'<p>A próxima etapa começa automaticamente.</p>'}`;
  startTimer(d.timerEnd);
 }
-function resultRows(r,round,showLikes=false) {return r.answers.map(a=>{const diff=Math.abs(TIERS.indexOf(a.original)-TIERS.indexOf(a.placed)),pts=diff===0?3:diff===1?1:3-2*diff; return `<div class="review-row"><div><strong>${esc(a.playerName)}</strong><br><span style="color:var(--muted)">${esc(a.text)}</span>${a.leaderName?`<br><small>Líder: ${esc(a.leaderName)}</small>`:''}</div><div class="grade">Nota original${badge(a.original)}</div><div class="grade">Nota escolhida${badge(a.placed)}</div><button class="kick" ${a.playerId===myState.myID?'disabled':''} onclick="send('like',{round:${round},owner:'${a.playerId}'})">${a.likes?.[myState.myID]?'❤️':'🤍'}${showLikes?` ${Object.keys(a.likes||{}).length}`:''}</button><strong>${pts>0?'+':''}${pts}</strong></div>`;}).join('');}
-function renderReview(d) {const r=d.review; document.getElementById('gameContent').innerHTML=`${heading(d)}<div class="score-box"><div>Pontuação do grupo</div><div class="num ${r.score>=0?'positive':'negative'}">${r.score>0?'+':''}${r.score}</div></div>${resultRows(r,d.round-1)}${d.host?`<button class="btn btn-primary" onclick="send('nextRound')">${d.nextRound?'Próximo tema →':'Ver resultado final'}</button>`:'<p class="help">Aguardando o host continuar.</p>'}`;}
+function resultRows(r,round,showLikes=false,allowLikes=true) {return r.answers.map(a=>{const diff=Math.abs(TIERS.indexOf(a.original)-TIERS.indexOf(a.placed)),pts=diff===0?3:diff===1?1:3-2*diff; return `<div class="review-row answer-result"><div class="answer-details"><strong>${esc(a.playerName)}</strong><br><span style="color:var(--muted)">${esc(a.text)}</span>${a.leaderName?`<br><small>Líder: ${esc(a.leaderName)}</small>`:''}</div><div class="grade answer-grade-original">Nota original${badge(a.original)}</div><div class="grade answer-grade-chosen">Nota escolhida${badge(a.placed)}</div>${allowLikes?`<button class="kick answer-like" ${a.playerId===myState.myID?'disabled':''} onclick="send('like',{round:${round},owner:'${a.playerId}'})">${a.likes?.[myState.myID]?'❤️':'🤍'}${showLikes?` ${Object.keys(a.likes||{}).length}`:''}</button>`:''}<strong class="answer-points" aria-label="${pts} pontos pela resposta">${pts>0?'+':''}${pts}</strong></div>`;}).join('');}
+function renderReview(d) {const r=d.review; document.getElementById('gameContent').innerHTML=`${heading(d)}<div class="score-box"><div>Pontuação do grupo</div><div class="num ${r.score===0?'zero':r.score>0?'positive':'negative'}">${r.score>0?'+':''}${r.score}</div></div>${resultRows(r,d.round-1)}${d.host?`<button class="btn btn-primary" onclick="send('nextRound')">${d.nextRound?'Próximo tema →':'Ver resultado final'}</button>`:'<p class="help">Aguardando o host continuar.</p>'}`;}
 function renderInstructions(d) { document.getElementById('gameContent').innerHTML=`<h1>Como jogar 🎮</h1><div class="help"><p>Todos formam um time e tentam acertar a letra secreta de cada resposta.</p><p>Cada jogador recebe uma letra e escreve uma resposta que combine com ela. Quando sua resposta estiver em discussão, fique em silêncio e não demonstre sua letra.</p><p>Os demais discutem em qual posição a resposta deve ficar. O líder registra o consenso; ele muda a cada resposta.</p><p>Depois da discussão, você pode subir ou descer uma posição quando achar que o grupo errou e quiser corrigir a decisão. O poder pode ser usado uma vez por tema, e não na própria resposta. Poderes opostos se anulam.</p><p>Exemplo: se a letra secreta e a escolha do grupo são S, subir não altera a letra nem sua pontuação em Gênios das alterações.</p><p>Curta as respostas que achou muito boas, engraçadas ou com as quais concorda. Você não pode curtir sua própria resposta.<p> <strong>Escolha do tema:</strong> antes de cada rodada, serão apresentados cinco temas diferentes. Todos os jogadores deverão votar em um deles. O tema mais votado será escolhido para a rodada. Selecione um tema e confirme seu voto. A quantidade de votos é oculta. Enquanto os outros não confirmam, use Editar voto para trocar a escolha e confirmar novamente. Em caso de empate, um dos temas empatados será sorteado. Os temas apresentados não se repetirão durante a partida. </p></p></div><p>${d.readyCount} de ${d.connectedCount} prontos</p><button class="btn btn-primary" ${d.ready?'disabled':''} onclick="send('ready')">${d.ready?'Aguardando os jogadores':'Prosseguir com o jogo'}</button>`; }
 function leaveGame() {send('leave'); clearSession(); ws=null; location.reload();}
 function renderFinal(d) {
@@ -782,12 +801,12 @@ function renderFinal(d) {
  const best=[...players].sort((a,b)=>b.points-a.points);
  const genius=[...players].sort((a,b)=>b.genius-a.genius);
  const liked=[...answers].sort((a,b)=>Object.keys(b.likes||{}).length-Object.keys(a.likes||{}).length).slice(0,5);
- document.getElementById('gameContent').innerHTML=`<div class="final-heading"><span class="round-label">FIM DE JOGO</span><h1>Resultado final 🏆</h1><div class="timer">${total>0?'+':''}${total}</div><p>Pontos do grupo</p></div>
+ document.getElementById('gameContent').innerHTML=`<div class="final-heading"><span class="round-label">FIM DE JOGO</span><h1>Resultado final 🏆</h1><div class="timer final-total ${total===0?'zero':''}">${total>0?'+':''}${total}</div><p>Pontos do grupo</p></div>
  <section class="ranking-section"><h2>🏅 Pódio das rodadas</h2>${podium(rounds,r=>`<strong>Rodada ${r.n}</strong><span>${esc(r.theme)}</span><small>${r.score} pontos</small>`)}</section>
  <section class="ranking-section"><h2>🌟 Quem dá as melhores respostas</h2>${podium(best,p=>`<strong>${esc(p.name)}</strong><small>${p.points} pontos</small>`)}</section>
  <section class="ranking-section"><h2>❤️ As 5 respostas mais curtidas</h2><div class="liked-ranking">${liked.map((a,i)=>`<div class="liked-card rank-${i+1}"><span class="rank-number">${i+1}</span><div class="rank-label"><strong>${esc(a.text)}</strong><small>${esc(a.playerName)} · ${Object.keys(a.likes||{}).length} curtidas</small></div></div>`).join('')}</div></section>
  <section class="ranking-section"><h2>🧠 Gênios das alterações</h2><p class="help">Se o grupo escolheu S e a letra secreta também era S, subir não muda a letra nem a pontuação neste gráfico.</p>${podium(genius,p=>`<strong>${esc(p.name)}</strong><small>${p.genius>0?'+':''}${p.genius} pontos</small>`)}</section>
- ${d.results.map((r,i)=>`<section class="ranking-section"><h2>${esc(r.theme)}</h2>${resultRows(r,i,true)}</section>`).join('')}${d.host ? `<button class="btn btn-primary" onclick="send('returnLobby')"> Voltar para a sala </button>` : `<div class="discussing-notice"> Aguardando o host voltar para a sala. </div>` }`;
+ ${d.results.map((r,i)=>`<section class="ranking-section"><h2>${esc(r.theme)}</h2>${resultRows(r,i,true,false)}</section>`).join('')}${d.host ? `<button class="btn btn-primary" onclick="send('returnLobby')"> Voltar para a sala </button>` : `<div class="discussing-notice"> Aguardando o host voltar para a sala. </div>` }`;
 }
 function startTimer(end) {clearInterval(timerInterval); const tick=()=>{const el=document.getElementById('timer'); const seconds=Math.max(0,Math.ceil((end-Date.now())/1000)); if(el) el.textContent=`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;}; tick(); timerInterval=setInterval(tick,250);}
 const code=new URLSearchParams(location.search).get('code'); if(code) document.getElementById('inputCode').value=code;
